@@ -60,4 +60,17 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           # Only the commit the checks ran on. A merge commit, never squash or rebase: Vercel deploys it.
-          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$HEAD"
+          # Fixes that land together race: "Base branch was modified" is retried; a real conflict is left to
+          # Dependabot, which rebases the pull request itself, and the rebase runs this again.
+          for try in 1 2 3 4 5; do
+            if out="$(gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$HEAD" 2>&1)"; then
+              echo "$out"; exit 0
+            fi
+            echo "$out"
+            case "$out" in
+              *"Base branch was modified"*) sleep $((try * 10)) ;;
+              *"conflict"*|*"not mergeable"*) echo "::notice::Conflict: Dependabot rebases it and this runs again"; exit 0 ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1
